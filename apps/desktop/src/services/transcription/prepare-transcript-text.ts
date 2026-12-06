@@ -13,6 +13,7 @@ import {
   getSpeechModelSelectionKey,
   isAmicalCloudSelectionValue,
 } from "../../utils/model-selection";
+import { isWholeTextSilenceHallucination } from "../../utils/hallucination-text";
 import { applyTextReplacements } from "../../utils/text-replacement";
 import type { ModelService } from "../model-service";
 import type { SettingsService } from "../settings-service";
@@ -88,6 +89,16 @@ export async function prepareTranscriptText(
   dependencies: PrepareTranscriptTextDependencies,
 ): Promise<PreparedTranscriptText> {
   let text = input.text;
+  // Whisper (local or cloud) can return a stock phrase such as
+  // 「ご視聴ありがとうございました」 when the user said nothing. Drop the
+  // transcript when it is made up only of such phrases, before formatting.
+  if (isWholeTextSilenceHallucination(text)) {
+    logger.transcription.info(
+      "Dropped transcript that was only a silence hallucination",
+      { originalLength: text.length },
+    );
+    text = "";
+  }
   let formattingUsed = false;
   let formattingModel: string | undefined;
   let formattingDuration: number | undefined;
