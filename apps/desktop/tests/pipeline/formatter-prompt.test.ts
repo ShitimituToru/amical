@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { GetAccessibilityContextResult } from "@amical/types";
-import { detectApplicationType } from "../../src/pipeline/providers/formatting/formatter-prompt";
+import {
+  constructFormatterPrompt,
+  detectApplicationType,
+  isLikelyJapanese,
+} from "../../src/pipeline/providers/formatting/formatter-prompt";
 import {
   ONBOARDING_WINDOW_TITLE,
   TRY_IT_WINDOW_TITLES,
@@ -73,5 +77,40 @@ describe("detectApplicationType — Amical's own surfaces", () => {
     expect(
       detectApplicationType(ctx("electron", TRY_IT_WINDOW_TITLES.email)),
     ).toBe("default");
+  });
+});
+
+describe("constructFormatterPrompt — Japanese rules", () => {
+  it("adds the Japanese rules and examples for a Japanese transcript", () => {
+    const { systemPrompt } = constructFormatterPrompt({
+      aggregatedTranscription: "えーと明日の会議は10時からです",
+    });
+    expect(systemPrompt).toContain("## Japanese Input Rules");
+    expect(systemPrompt).toContain("「5変換」→「誤変換」");
+    expect(systemPrompt).toContain("### Japanese: filler removal");
+  });
+
+  it("leaves the prompt unchanged for an English transcript", () => {
+    const english = constructFormatterPrompt({
+      aggregatedTranscription: "so the main issue is that um we need more time",
+    }).systemPrompt;
+    const noText = constructFormatterPrompt({}).systemPrompt;
+    expect(english).not.toContain("Japanese");
+    expect(english).toBe(noText);
+  });
+
+  it("does not treat kanji-only (Chinese) text as Japanese", () => {
+    expect(isLikelyJapanese("我们明天开会")).toBe(false);
+    expect(isLikelyJapanese("会議はカレンダー通り")).toBe(true);
+    expect(isLikelyJapanese(undefined)).toBe(false);
+  });
+
+  it("keeps the vocabulary block alongside the Japanese rules", () => {
+    const { systemPrompt } = constructFormatterPrompt({
+      aggregatedTranscription: "あみかるの設定です",
+      vocabulary: ["Amical"],
+    });
+    expect(systemPrompt).toContain("<vocabulary>Amical</vocabulary>");
+    expect(systemPrompt).toContain("## Japanese Input Rules");
   });
 });

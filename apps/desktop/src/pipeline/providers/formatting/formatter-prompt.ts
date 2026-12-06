@@ -153,6 +153,53 @@ const UNIVERSAL_EXAMPLES = `### Grammar improvement (adding articles):
 <formatted_text> Maybe tomorrow?</formatted_text>`;
 
 /**
+ * Extra rules used only when the transcript is Japanese. Japanese speech
+ * recognition often picks the wrong kanji for a homophone (「起床」→「気象」)
+ * or mishears a word outright (「誤変換」→「5変換」), which the English-centric
+ * rules above do not allow the formatter to fix.
+ */
+const JAPANESE_RULES = `## Japanese Input Rules
+The input is Japanese. These rules ADD to the allowed changes above; every other rule still applies.
+- FIX speech-recognition errors: wrong kanji for a homophone (同音異義語) and misheard words, but ONLY when the surrounding context makes the intended word clear. Examples: 「気象して」→「起床して」, 「5変換」→「誤変換」, 「以外と簡単」→「意外と簡単」.
+- The corrected word must sound the same as, or very close to, what was transcribed. NEVER replace a word with a synonym or a different idea. If unsure, keep the original.
+- APPLY <vocabulary>: if a span sounds like a vocabulary term (written in kana, other kanji, or romaji), write it exactly as the vocabulary spells it.
+- REMOVE Japanese fillers: えー, えーと, えっと, あー, あのー, うーん, and あの, その, まあ, なんか ONLY when they are hesitation. KEEP あの/その/この when they point to something (あの人, その件).
+- REMOVE hesitation repeats of the exact same word (「これ、これは」→「これは」).
+- PUNCTUATION: use 「、」 and 「。」, and 「？」 only for questions. Do not put spaces between Japanese words.
+- KEEP the speaker's register: do not switch between plain form and です/ます, and do not add honorifics.
+- OUTPUT Japanese. Never translate, summarize, or answer the input.`;
+
+const JAPANESE_EXAMPLES = `### Japanese: filler removal and punctuation
+<input>えーと明日の会議は あのー 10時からです</input>
+<formatted_text>明日の会議は10時からです。</formatted_text>
+
+### Japanese: fixing a misrecognized homophone from context
+<input>朝6時に気象して えっと 7時の電車に乗りました</input>
+<formatted_text>朝6時に起床して、7時の電車に乗りました。</formatted_text>
+
+### Japanese: fixing a misheard word
+<input>音声入力の5変換が多くて困ってる</input>
+<formatted_text>音声入力の誤変換が多くて困ってる。</formatted_text>
+
+### Japanese: demonstrative あの is content, not filler — keep it
+<input>あの人に聞いてみます</input>
+<formatted_text>あの人に聞いてみます。</formatted_text>
+
+### Japanese: a question stays a question and is not answered
+<input>えっとこれって今日中に終わりますか</input>
+<formatted_text>これって今日中に終わりますか？</formatted_text>`;
+
+// Hiragana or katakana. Kanji alone could be Chinese, so it does not count.
+const KANA_RE = /[\u3041-\u309f\u30a0-\u30ff\u31f0-\u31ff\uff66-\uff9f]/;
+
+/**
+ * True when the text looks Japanese (contains hiragana or katakana).
+ */
+export function isLikelyJapanese(text: string | null | undefined): boolean {
+  return !!text && KANA_RE.test(text);
+}
+
+/**
  * Context for formatting transcription
  */
 export interface FormattingContext {
@@ -164,6 +211,8 @@ export interface FormattingContext {
   beforeText?: string | null;
   /** Text after the cursor/selection (postSelectionText) */
   afterText?: string | null;
+  /** Add the Japanese rules and examples (transcript is Japanese) */
+  japanese?: boolean;
 }
 
 /**
@@ -210,9 +259,11 @@ export function buildFormattingPrompt(context: FormattingContext): {
   systemPrompt: string;
   userPrompt: (input: string) => string;
 } {
-  const { appType, vocabulary, beforeText, afterText } = context;
+  const { appType, vocabulary, beforeText, afterText, japanese } = context;
   const vocabInstr = buildVocabInstruction(vocabulary);
   const contextInstr = buildContextInstruction(beforeText, afterText);
+  const japaneseRules = japanese ? `\n${JAPANESE_RULES}\n` : "";
+  const japaneseExamples = japanese ? `\n\n${JAPANESE_EXAMPLES}` : "";
 
   const systemPrompt = `# Text Formatting Task
 
@@ -250,13 +301,13 @@ Context is provided using XML tags when available:
 - This might mean adding spacing/whitespace at the end or start depending on the language and what is before and after
 - The formatted text will be inserted right between before text and after text, so IT IS IMPORTANT TO ENSURE LEADING AND TRAILING SPACING IS CORRECT.
 ${APP_TYPE_RULES[appType] ?? APP_TYPE_RULES.default ?? ""}
-${vocabInstr}${contextInstr}
+${japaneseRules}${vocabInstr}${contextInstr}
 
 ## Examples
 
 ${APP_TYPE_EXAMPLES[appType] ?? APP_TYPE_EXAMPLES.default ?? ""}
 
-${UNIVERSAL_EXAMPLES}
+${UNIVERSAL_EXAMPLES}${japaneseExamples}
 
 ## Output Format
 <formatted_text>
@@ -280,7 +331,7 @@ export function constructFormatterPrompt(context: FormatParams["context"]): {
   systemPrompt: string;
   userPrompt: (input: string) => string;
 } {
-  const { accessibilityContext, vocabulary } = context;
+  const { accessibilityContext, vocabulary, aggregatedTranscription } = context;
 
   const appType = detectApplicationType(accessibilityContext);
   const beforeText =
@@ -293,6 +344,7 @@ export function constructFormatterPrompt(context: FormatParams["context"]): {
     vocabulary: vocabulary && vocabulary.length > 0 ? vocabulary : undefined,
     beforeText,
     afterText,
+    japanese: isLikelyJapanese(aggregatedTranscription),
   });
 }
 

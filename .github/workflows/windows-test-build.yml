@@ -1,0 +1,114 @@
+# Builds an unsigned Windows x64 copy of Amical for trying this fork on a
+# Windows PC. The result is uploaded as a workflow artifact
+# ("Amical-win32-x64"): download it from the run page, unzip it, and start
+# Amical.exe. No installer, no code signing, no telemetry, no Amical Cloud
+# sign-in (those need secrets this fork doesn't have).
+name: Windows test build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: windows-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows x64 (unsigned)
+    runs-on: windows-2025-vs2026
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # bash, not pwsh: same reason as ci.yml (a child powershell.exe would
+        # load a module that fails in Windows PowerShell 5.1).
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Keep aligned with ci.yml and release.yml
+          node-version: "24.1.0"
+          architecture: x64
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.363.0
+        run: |
+          curl.exe -fL -o "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          & "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" --root "C:\VulkanSDK\$env:VULKAN_VERSION" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\Bin"
+
+      - name: Install dependencies
+        env:
+          GGML_NATIVE: OFF
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Electron binary
+        run: pnpm --filter @amical/desktop exec install-electron
+
+      - name: Generate native helper models
+        run: pnpm --filter @amical/types generate:all
+
+      - name: Build whisper wrapper JS
+        run: pnpm --filter @amical/whisper-wrapper build
+
+      - name: Build whisper native binaries
+        env:
+          GGML_NATIVE: OFF
+        run: pnpm --filter @amical/whisper-wrapper build:native
+
+      - name: Build whisper native binaries (vulkan)
+        env:
+          GGML_NATIVE: OFF
+        run: pnpm --filter @amical/whisper-wrapper build:native:vulkan
+
+      - name: Download Node.js binaries
+        working-directory: apps/desktop
+        run: pnpm download-node
+
+      - name: Package desktop app (no signing)
+        working-directory: apps/desktop
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          SKIP_CODESIGNING: "true"
+          SKIP_NOTARIZATION: "true"
+          TELEMETRY_ENABLED: "false"
+          POSTHOG_SOURCE_MAP_UPLOAD: "false"
+          POSTHOG_HOST: https://app.posthog.com
+          POSTHOG_API_KEY: ""
+          FEEDBACK_SURVEY_ID: ""
+          AUTH_CLIENT_ID: ""
+          AUTHORIZATION_ENDPOINT: ""
+          AUTH_TOKEN_ENDPOINT: ""
+          API_ENDPOINT: ""
+          AUTH_REDIRECT_URI: ""
+          CORE_API_URL: ""
+        run: pnpm package:windows:x64
+
+      - name: Verify packaged Windows architecture
+        working-directory: apps/desktop
+        run: pnpm verify:windows-package x64
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Amical-win32-x64
+          path: apps/desktop/out/Amical-win32-x64
+          retention-days: 14
+          if-no-files-found: error

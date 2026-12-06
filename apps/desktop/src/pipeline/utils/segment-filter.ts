@@ -1,23 +1,15 @@
 import { HALLUCINATION_PHRASES } from "../../data/hallucination-phrases";
+import { normalizeForHallucinationLookup } from "../../utils/hallucination-text";
 
 /** Lower threshold for known hallucination phrases */
 const HALLUCINATION_THRESHOLD = 0.4;
 
 /**
- * Normalizes text for hallucination lookup:
- * - Unicode NFC normalization
- * - Lowercase
- * - Trimmed whitespace
- */
-function normalizeText(text: string): string {
-  return text.normalize("NFC").toLowerCase().trim();
-}
-
-/**
- * Checks if text matches a known hallucination phrase
+ * Checks if text matches a known hallucination phrase. Punctuation is
+ * ignored, so 「ご視聴ありがとうございました。」 matches like the bare phrase.
  */
 function isKnownHallucination(text: string): boolean {
-  return HALLUCINATION_PHRASES.has(normalizeText(text));
+  return HALLUCINATION_PHRASES.has(normalizeForHallucinationLookup(text));
 }
 
 interface Segment {

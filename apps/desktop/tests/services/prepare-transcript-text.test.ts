@@ -232,6 +232,44 @@ describe("prepareTranscriptText", () => {
     });
   });
 
+  it("drops a transcript that is only a silence hallucination, without formatting it", async () => {
+    const format = vi.fn(async () => "should not run");
+    const createFormattingProvider = vi.fn(async () => ({
+      name: "fake-formatter",
+      format,
+    })) as PrepareTranscriptTextDependencies["createFormattingProvider"];
+    const result = await prepareTranscriptText(
+      {
+        text: "ご視聴ありがとうございました。",
+        usedCloudProvider: true,
+        context: createContext({ languages: ["ja"] }),
+      },
+      createDependencies({
+        formatterConfig: { enabled: true, modelId: "formatter-model" },
+        models: [createFormatterModel()],
+        createFormattingProvider,
+      }),
+    );
+
+    expect(format).not.toHaveBeenCalled();
+    expect(result.text).toBe("");
+    expect(result.wordCount).toBe(0);
+    expect(result.formattingUsed).toBe(false);
+  });
+
+  it("keeps a stock phrase that comes with real speech", async () => {
+    const result = await prepareTranscriptText(
+      {
+        text: "今日の配信、ご視聴ありがとうございました。",
+        usedCloudProvider: true,
+        context: createContext({ languages: ["ja"] }),
+      },
+      createDependencies(),
+    );
+
+    expect(result.text).toBe("今日の配信、ご視聴ありがとうございました。");
+  });
+
   it("uses unformatted text when a remote formatter fails", async () => {
     const createFormattingProvider = vi.fn(async () => ({
       name: "fake-formatter",
